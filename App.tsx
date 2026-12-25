@@ -28,12 +28,12 @@ function rsi14(c: number[]) {
 
 async function search(q: string): Promise<Stock[]> {
   const data = await get(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=20&newsCount=0`);
-  return (data.quotes as any[]).filter(x => x.symbol?.endsWith('.NS'))
-    .map(x => ({ symbol: x.symbol.replace('.NS', ''), name: x.longname ?? x.shortname ?? x.symbol }));
+  return (data.quotes as any[]).filter(x => /\.(NS|BO)$/.test(x.symbol ?? ''))
+    .map(x => ({ symbol: x.symbol, name: x.longname ?? x.shortname ?? x.symbol }));
 }
 
 async function load(symbol: string): Promise<Tech> {
-  const data = (await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}.NS?range=2y&interval=1d`)).chart.result[0];
+  const data = (await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d`)).chart.result[0];
   const rows = (data.indicators.quote[0].close as (number | null)[])
     .map((close, i) => ({ close, time: data.timestamp[i] as number }))
     .filter((r): r is { close: number; time: number } => r.close !== null);
@@ -67,6 +67,9 @@ function analyse(t: Tech, f: Fii) {
   return { checks, score, verdict, color, range };
 }
 
+const code = (symbol: string) => symbol.split('.')[0];
+const exchange = (symbol: string) => symbol.endsWith('.BO') ? 'BSE' : 'NSE';
+
 export default function App() {
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Stock[]>([]);
@@ -89,7 +92,7 @@ export default function App() {
   const find = () => run(async () => {
     const found = await search(query.trim());
     setMatches(found);
-    if (!found.length) setMessage('No NSE stock found. Try the company name or symbol.');
+    if (!found.length) setMessage('No NSE or BSE stock found. Try the company name or symbol.');
   });
   const pick = (stock: Stock) => run(async () => {
     const t = await load(stock.symbol);
@@ -98,13 +101,13 @@ export default function App() {
   });
 
   const stock = seen.find(x => x.symbol === open);
-  const f = (open && fii[open]) || { prev: '', last: '' };
+  const f = (open && fii[code(open)]) || { prev: '', last: '' };
   const a = stock && analyse(stock.t, f);
 
   const row = (item: Stock, right?: { text: string; color: string }) => (
     <Pressable key={item.symbol} style={[s.card, s.line]} onPress={() => pick(item)} disabled={busy}>
       <View style={{ flex: 1 }}>
-        <Text style={s.strong}>{item.symbol}</Text>
+        <Text style={s.strong}>{code(item.symbol)} ({exchange(item.symbol)})</Text>
         <Text style={s.muted} numberOfLines={1}>{item.name}</Text>
       </View>
       <Text style={[s.strong, { color: right?.color ?? '#1D4ED8' }]}>{right?.text ?? 'Analyse'}</Text>
@@ -118,7 +121,7 @@ export default function App() {
         {stock ? (
           <Pressable onPress={() => setOpen(null)} hitSlop={12}><Text style={s.back}>‹ Back to search</Text></Pressable>
         ) : null}
-        <Text style={s.title}>{stock ? stock.symbol : 'Stock analyser'}</Text>
+        <Text style={s.title}>{stock ? `${code(stock.symbol)} (${exchange(stock.symbol)})` : 'Stock analyser'}</Text>
         {stock ? <Text style={s.sub}>{stock.name}</Text> : (
           <View style={s.line}>
             <TextInput style={s.search} value={query} onChangeText={setQuery} onSubmitEditing={find}
@@ -138,8 +141,8 @@ export default function App() {
           <>
             {matches.map(m => row(m))}
             {!matches.length && seen.length > 0 && <Text style={s.section}>Recently analysed</Text>}
-            {!matches.length && [...seen].sort((x, y) => analyse(y.t, fii[y.symbol] ?? { prev: '', last: '' }).score - analyse(x.t, fii[x.symbol] ?? { prev: '', last: '' }).score)
-              .map(x => { const r = analyse(x.t, fii[x.symbol] ?? { prev: '', last: '' }); return row(x, { text: `${r.score} of 4`, color: r.color }); })}
+            {!matches.length && [...seen].sort((x, y) => analyse(y.t, fii[code(y.symbol)] ?? { prev: '', last: '' }).score - analyse(x.t, fii[code(x.symbol)] ?? { prev: '', last: '' }).score)
+              .map(x => { const r = analyse(x.t, fii[code(x.symbol)] ?? { prev: '', last: '' }); return row(x, { text: `${r.score} of 4`, color: r.color }); })}
             {!matches.length && !seen.length && <Text style={s.muted}>Search for a stock to check it against your four conditions.</Text>}
           </>
         )}
@@ -174,7 +177,7 @@ export default function App() {
                 {(['prev', 'last'] as const).map(k => (
                   <TextInput key={k} style={s.fii} keyboardType="numeric" value={f[k]} placeholderTextColor="#667085"
                     placeholder={k === 'prev' ? 'Earlier FII %' : 'Latest FII %'}
-                    onChangeText={v => setFii(p => ({ ...p, [stock.symbol]: { ...f, [k]: v } }))} />
+                    onChangeText={v => setFii(p => ({ ...p, [code(stock.symbol)]: { ...f, [k]: v } }))} />
                 ))}
               </View>
             </View>
